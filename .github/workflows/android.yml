@@ -1,0 +1,62 @@
+name: Android APK
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Expand initial source archive
+        if: hashFiles('NetSwitch_Source.zip') != ''
+        run: |
+          echo '158542d12d84a29b1a1113180e2a3712039df2750d001c5bd2cec040b276f854  NetSwitch_Source.zip' | sha256sum -c -
+          unzip -o NetSwitch_Source.zip -x '.github/*'
+          chmod +x gradlew
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: bash gradlew --no-daemon testDebugUnitTest assembleDebug
+      - name: Verify APK signature
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk NetSwitch-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs NetSwitch-debug.apk
+          sha256sum NetSwitch-debug.apk > NetSwitch-debug.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NetSwitch-debug
+          path: |
+            NetSwitch-debug.apk
+            NetSwitch-debug.apk.sha256
+          if-no-files-found: error
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import verified project files
+        if: hashFiles('NetSwitch_Source.zip') != ''
+        run: |
+          echo '158542d12d84a29b1a1113180e2a3712039df2750d001c5bd2cec040b276f854  NetSwitch_Source.zip' | sha256sum -c -
+          unzip -o NetSwitch_Source.zip -x '.github/*'
+          chmod +x gradlew
+          git rm NetSwitch_Source.zip
+          git add .
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Import verified NetSwitch Android source and tests'
+          git push origin HEAD:main
+      - uses: actions/download-artifact@v4
+        with:
+          name: NetSwitch-debug
+      - name: Publish debug APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "debug-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" NetSwitch-debug.apk NetSwitch-debug.apk.sha256 --target "$(git rev-parse HEAD)" --title "NetSwitch debug $GITHUB_RUN_NUMBER" --notes "Signed Android debug build. See README for setup and device validation."
