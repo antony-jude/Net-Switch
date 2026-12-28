@@ -5,3 +5,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "NetSwitch"
 include(":app")
+
+include(":lite")
