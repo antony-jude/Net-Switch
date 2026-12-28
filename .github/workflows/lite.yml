@@ -1,0 +1,54 @@
+name: NetSwitch Lite
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['lite/**', '.github/workflows/lite.yml']
+permissions:
+  contents: write
+jobs:
+  lite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Import Lite sources once
+        if: hashFiles('NetSwitch-Lite-source.zip') != ''
+        run: |
+          echo 'be55ca02444f4e4528f70f9167b1a1cd201ee22da31a84457350f1a1e6bc4c56  NetSwitch-Lite-source.zip' | sha256sum -c -
+          unzip NetSwitch-Lite-source.zip
+          printf '\ninclude(":lite")\n' >> settings.gradle.kts
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          bash gradlew --no-daemon :lite:testDebugUnitTest :lite:assembleDebug
+      - name: Check signature, permissions and services
+        run: |
+          cp lite/build/outputs/apk/debug/lite-debug.apk NetSwitch-Lite.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose NetSwitch-Lite.apk
+          "$tools/aapt" dump xmltree NetSwitch-Lite.apk AndroidManifest.xml > manifest.txt
+          if grep -Ei 'uses-permission|accessibilityservice|BIND_ACCESSIBILITY_SERVICE' manifest.txt; then exit 1; fi
+          grep -F NetworkTile manifest.txt
+          sha256sum NetSwitch-Lite.apk > NetSwitch-Lite.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NetSwitch-Lite
+          path: NetSwitch-Lite.apk*
+      - name: Save imported module
+        if: hashFiles('NetSwitch-Lite-source.zip') != '' && github.ref == 'refs/heads/main'
+        run: |
+          git add lite settings.gradle.kts
+          git rm NetSwitch-Lite-source.zip
+          git -c user.name=github-actions -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Add NetSwitch Lite shortcut and Quick Settings tile'
+          git push origin HEAD:main
+      - name: Publish Lite
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "lite-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" NetSwitch-Lite.apk* --target "$(git rev-parse HEAD)" --title 'NetSwitch Lite for Android' --notes 'Free debug APK. Open the app or Quick Settings tile and select Phone 0, then NR only or NR/LTE manually. No Accessibility service. No Google verification or payment compatibility guarantee.'
